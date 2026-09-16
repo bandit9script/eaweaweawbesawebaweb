@@ -1028,6 +1028,16 @@ CustomCameraBox:AddToggle("ThirdPerson", {
             LP.CameraMinZoomDistance = 0.5
         end
     end
+}):AddKeyPicker("ThirdPersonKeybind", {
+    Default = "F5",
+    Text = "Third Person Toggle",
+    Mode = "Toggle",
+    SyncToggleState = true,
+    Callback = function()
+        if Toggles.ThirdPerson then
+            Toggles.ThirdPerson:SetValue(not Toggles.ThirdPerson.Value)
+        end
+    end,
 })
 
 CustomCameraBox:AddSlider("ThirdPersonDist", {
