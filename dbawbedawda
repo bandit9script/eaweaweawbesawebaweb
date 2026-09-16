@@ -1,8 +1,3 @@
--- =========================================================================
--- [ MEMESENSE - FULL BUILD | RAINBOW CUBE + TRACERS + GRENADE ESP + WEAPON ESP ]
--- [ BloxStrike Edition | by Axiom ]
--- =========================================================================
-
 local MaterialLimits = {
     [Enum.Material.Asphalt] = 0.25,
     [Enum.Material.Basalt] = 0.25,
@@ -60,9 +55,6 @@ local Lighting = game:GetService("Lighting")
 local LP = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 
--- =========================================================================
--- [ PENETRATION SYSTEM ]
--- =========================================================================
 
 local function GetPenetrationStats(origin, direction, maxPen, ignoreList, targetRoot)
     local params = RaycastParams.new()
@@ -150,9 +142,6 @@ local function GetPenetrationStats(origin, direction, maxPen, ignoreList, target
     return stats
 end
 
--- =========================================================================
--- [ MATH & BHOP HELPERS ]
--- =========================================================================
 
 local function GetMoveDirection()
     local Direction = Vector3.zero
@@ -190,9 +179,6 @@ local function IsValidTarget(character, teamCheckEnabled)
     return true
 end
 
--- =========================================================================
--- [ LIBRARY INIT ]
--- =========================================================================
 
 local repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/refs/heads/main/"
 local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
@@ -223,9 +209,6 @@ local Tabs = {
     Settings = Window:AddTab('Settings', 'settings'),
 }
 
--- =========================================================================
--- [ SETTINGS TAB ]
--- =========================================================================
 
 local SettingsGroup = Tabs.Settings:AddLeftGroupbox("Interface Settings", "settings")
 
@@ -254,72 +237,374 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
     end
 end)
 
--- =========================================================================
--- [ MISC TAB - MOVEMENT ]
--- =========================================================================
 
 local MiscBox = Tabs.Misc:AddLeftGroupbox("Movement", "activity")
 
 MiscBox:AddToggle("AutoBhop", { Text = "Auto Bhop", Default = false })
-MiscBox:AddSlider("BhopSpeed", { Text = "Bhop Speed", Default = 18, Min = 5, Max = 30, Rounding = 1, Suffix = "spd" })
-MiscBox:AddToggle("NoFallDamage", { Text = "No Fall Damage", Default = false })
 
-RunService.Heartbeat:Connect(function()
-    pcall(function()
-        local Character = LP.Character
-        if not Character then return end
-        local RootPart = Character:FindFirstChild("HumanoidRootPart")
-        local Humanoid = Character:FindFirstChild("Humanoid")
-        if not RootPart or not Humanoid then return end
 
-        if Toggles.AutoBhop and Toggles.AutoBhop.Value then
-            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
-                local RayParams = RaycastParams.new()
-                RayParams.FilterDescendantsInstances = {Character}
-                RayParams.FilterType = Enum.RaycastFilterType.Exclude
-                local GroundCheck = Workspace:Raycast(RootPart.Position, Vector3.new(0, -4, 0), RayParams)
-                if GroundCheck then Humanoid.Jump = true end
+local AntiAimBox = Tabs.Misc:AddLeftGroupbox("Anti-Aim", "shield")
+
+AntiAimBox:AddToggle("AntiAimEnabled", { Text = "Enable Anti-Aim", Default = false })
+AntiAimBox:AddDropdown("AntiAimMode", {
+    Text = "Mode",
+    Values = { "Static", "Jitter", "Spin", "Random" },
+    Default = "Static",
+})
+AntiAimBox:AddDropdown("AntiAimBase", {
+    Text = "Yaw Base",
+    Values = { "Camera", "World" },
+    Default = "Camera",
+})
+AntiAimBox:AddSlider("AntiAimYaw", {
+    Text = "Yaw Offset",
+    Default = 180, Min = -180, Max = 180, Rounding = 0, Suffix = " deg",
+})
+AntiAimBox:AddSlider("AntiAimJitter", {
+    Text = "Jitter Angle",
+    Default = 60, Min = 0, Max = 180, Rounding = 0, Suffix = " deg",
+})
+AntiAimBox:AddSlider("AntiAimInterval", {
+    Text = "Jitter / Random Interval",
+    Default = 150, Min = 20, Max = 1000, Rounding = 0, Suffix = " ms",
+})
+AntiAimBox:AddSlider("AntiAimRandomRange", {
+    Text = "Random Angle Range",
+    Default = 180, Min = 0, Max = 180, Rounding = 0, Suffix = " deg",
+})
+AntiAimBox:AddSlider("AntiAimSpinSpeed", {
+    Text = "Spin Speed",
+    Default = 360, Min = 30, Max = 1440, Rounding = 0, Suffix = " deg/s",
+})
+AntiAimBox:AddDropdown("AntiAimSpinDirection", {
+    Text = "Spin Direction",
+    Values = { "Clockwise", "Counterclockwise" },
+    Default = "Clockwise",
+})
+AntiAimBox:AddDropdown("AntiAimPitch", {
+    Text = "Pitch Mode",
+    Values = { "Camera", "Up", "Down", "Level", "Custom", "Jitter" },
+    Default = "Camera",
+})
+AntiAimBox:AddSlider("AntiAimPitchAngle", {
+    Text = "Custom Pitch Angle",
+    Default = 0, Min = -89, Max = 89, Rounding = 0, Suffix = " deg",
+})
+AntiAimBox:AddToggle("AntiAimPauseOnFire",   { Text = "Pause While Firing",  Default = true })
+AntiAimBox:AddToggle("AntiAimPauseScoped",   { Text = "Pause While Aiming",  Default = true })
+AntiAimBox:AddToggle("AntiAimPauseWithMenu", { Text = "Pause With Menu",     Default = true })
+
+
+local _AA = {
+    Ready     = false,
+    Focused   = true,
+    Commands  = 0,
+    Random    = Random.new(),
+    FireUntil = 0,
+    Active    = false,
+    Character = nil,
+    Started   = nil,
+    LastStep  = nil,
+    RandomYaw = nil,
+    LastYaw   = nil,
+    LastPitch = nil,
+    Module    = nil,
+    Original  = nil,
+    Wrapper   = nil,
+}
+
+local function _aaSettings()
+    return {
+        Enabled          = Toggles.AntiAimEnabled and Toggles.AntiAimEnabled.Value or false,
+        Mode             = Options.AntiAimMode and Options.AntiAimMode.Value or "Static",
+        Base             = Options.AntiAimBase and Options.AntiAimBase.Value or "Camera",
+        Yaw              = Options.AntiAimYaw and Options.AntiAimYaw.Value or 180,
+        Jitter           = Options.AntiAimJitter and Options.AntiAimJitter.Value or 60,
+        Interval         = Options.AntiAimInterval and Options.AntiAimInterval.Value or 150,
+        RandomRange      = Options.AntiAimRandomRange and Options.AntiAimRandomRange.Value or 180,
+        SpinSpeed        = Options.AntiAimSpinSpeed and Options.AntiAimSpinSpeed.Value or 360,
+        SpinDirection    = Options.AntiAimSpinDirection and Options.AntiAimSpinDirection.Value or "Clockwise",
+        Pitch            = Options.AntiAimPitch and Options.AntiAimPitch.Value or "Camera",
+        PitchAngle       = Options.AntiAimPitchAngle and Options.AntiAimPitchAngle.Value or 0,
+        PauseOnFire      = Toggles.AntiAimPauseOnFire and Toggles.AntiAimPauseOnFire.Value or false,
+        PauseScoped      = Toggles.AntiAimPauseScoped and Toggles.AntiAimPauseScoped.Value or false,
+        PauseWithMenu    = Toggles.AntiAimPauseWithMenu and Toggles.AntiAimPauseWithMenu.Value or false,
+    }
+end
+
+local function _aaReset()
+    _AA.Character = nil
+    _AA.Started   = nil
+    _AA.LastStep  = nil
+    _AA.RandomYaw = nil
+    _AA.Active    = false
+    _AA.FireUntil = 0
+end
+
+local function _aaRestoreAll()
+    _AA.Ready = false
+    if _AA.Module and _AA.Module.SampleInput == _AA.Wrapper then
+        _AA.Module.SampleInput = _AA.Original
+    end
+    _aaReset()
+end
+
+local function _aaGetCharInWorkspace()
+    local char = LP.Character
+    local chars = Workspace:FindFirstChild("Characters")
+    if not char or not chars then return nil end
+    if not char:IsDescendantOf(chars) then return nil end
+    if char:GetAttribute("Dead") == true then return nil end
+    if LP:GetAttribute("Dead") == true then return nil end
+    if LP:GetAttribute("IsSpectating") == true then return nil end
+    return char
+end
+
+local function _aaAllowed(character, context, s)
+    if not _AA.Ready or not s.Enabled or not _AA.Focused then return false end
+    local model = _aaGetCharInWorkspace()
+    if not model then return false end
+    if Library and Library.Toggled and s.PauseWithMenu then return false end
+    if UserInputService:GetFocusedTextBox() then return false end
+    if LP:GetAttribute("IsPlayerChatting") == true then return false end
+
+    local movement = context and context.State
+    if movement and movement.MovementMode == "Ladder" then return false end
+    if LP:GetAttribute("IsPlantingBomb") == true then return false end
+    if LP:GetAttribute("IsDefusingBomb") == true then return false end
+    if LP:GetAttribute("IsLocallyDefusingBomb") == true then return false end
+    if LP:GetAttribute("IsRescuingHostage") == true then return false end
+
+    if s.PauseScoped then
+        pcall(function()
+            local char = LP.Character
+            if char then
+                local tool = char:FindFirstChildOfClass("Tool")
+                if tool then
+                    local vm = tool:FindFirstChild("Viewmodel") or tool:FindFirstChild("ViewModel")
+                    if vm then
+                        local bobble = vm:FindFirstChild("Bobble")
+                        if bobble and bobble:GetAttribute("IsAiming") == true then
+                            error("scoped")
+                        end
+                    end
+                end
             end
-            local Success, Result = pcall(function() return GetMoveDirection() end)
-            if Success and Result.Magnitude > 0 then
-                local currentBhopSpeed = math.clamp(Options.BhopSpeed and Options.BhopSpeed.Value or 18, 5, 30)
-                local Direction = Result * currentBhopSpeed
-                local Velocity = RootPart.AssemblyLinearVelocity
-                local NewX = Velocity.X + (Direction.X - Velocity.X) * 0.2
-                local NewZ = Velocity.Z + (Direction.Z - Velocity.Z) * 0.2
-                RootPart.AssemblyLinearVelocity = Vector3.new(NewX, Velocity.Y, NewZ)
+        end)
+    end
+
+    if s.PauseOnFire then
+        local now = os.clock()
+        pcall(function()
+            local char = LP.Character
+            if char then
+                local tool = char:FindFirstChildOfClass("Tool")
+                if tool then
+                    if tool:GetAttribute("IsFireHeld") == true
+                    or tool:GetAttribute("IsShooting") == true
+                    or tool:GetAttribute("IsBurstShooting") == true then
+                        _AA.FireUntil = now + 0.2
+                    end
+                end
             end
+        end)
+        if now < (_AA.FireUntil or 0) then return false end
+    end
+
+    return true
+end
+
+local function _aaProcess(character, context, input, s)
+    local now = context and context.ScheduledServerTime or os.clock()
+    if _AA.Character ~= character or not _AA.Started or now < _AA.Started then
+        _aaReset()
+        _AA.Character = character
+        _AA.Started   = now
+    end
+    local elapsed = now - _AA.Started
+    local step    = math.floor(elapsed / math.max(s.Interval / 1000, 0.02))
+    local side    = step % 2 == 0 and -1 or 1
+
+    local yaw = (s.Base == "Camera" and input.LookYaw or 0) + math.rad(s.Yaw)
+    if s.Mode == "Jitter" then
+        yaw = yaw + math.rad(s.Jitter) * side
+    elseif s.Mode == "Spin" then
+        local dir = s.SpinDirection == "Clockwise" and -1 or 1
+        yaw = yaw + math.rad(elapsed * s.SpinSpeed * dir % 360)
+    elseif s.Mode == "Random" then
+        if _AA.LastStep ~= step or not _AA.RandomYaw then
+            _AA.RandomYaw = math.rad(_AA.Random:NextNumber(-s.RandomRange, s.RandomRange))
         end
+        yaw = yaw + _AA.RandomYaw
+    end
+
+    _AA.LastStep = step
+    yaw = (yaw + math.pi) % (math.pi * 2) - math.pi
+
+    local pitch = input.VerticalLook
+    if     s.Pitch == "Up"     then pitch =  1
+    elseif s.Pitch == "Down"   then pitch = -1
+    elseif s.Pitch == "Level"  then pitch =  0
+    elseif s.Pitch == "Custom" then pitch = math.sin(math.rad(s.PitchAngle))
+    elseif s.Pitch == "Jitter" then pitch = side end
+
+    local move = input.Move
+    if move.Magnitude > 1 then move = move.Unit end
+    local delta = yaw - input.LookYaw
+    local c, sv = math.cos(delta), math.sin(delta)
+
+    local modified = table.clone(input)
+    modified.Move         = Vector2.new(move.X * c - move.Y * sv, move.X * sv + move.Y * c)
+    modified.LookYaw      = yaw
+    modified.VerticalLook = math.clamp(pitch, -1, 1)
+
+    _AA.Active   = true
+    _AA.LastYaw  = yaw
+    _AA.LastPitch = modified.VerticalLook
+    _AA.Commands  = _AA.Commands + 1
+    return modified
+end
+
+task.defer(function()
+    local ok, err = pcall(function()
+        local charModule = require(game:GetService("ReplicatedStorage").Classes.Character)
+        assert(
+            type(charModule.SampleInput) == "function" and not table.isfrozen(charModule),
+            "Anti-aim: SampleInput unavailable"
+        )
+        _AA.Module   = charModule
+        _AA.Original = charModule.SampleInput
+
+        _AA.Wrapper = function(character, context, ...)
+            local input = _AA.Original(character, context, ...)
+            if not input then return input end
+            local s = _aaSettings()
+            local success, result = pcall(function()
+                if not _aaAllowed(character, context, s) then
+                    _AA.Active = false
+                    return input
+                end
+                return _aaProcess(character, context, input, s)
+            end)
+            if success then return result end
+            -- ошибка — отключаем AA
+            _AA.Active = false
+            _aaReset()
+            if Toggles.AntiAimEnabled then
+                task.defer(function()
+                    pcall(function() Toggles.AntiAimEnabled:SetValue(false) end)
+                end)
+            end
+            return input
+        end
+
+        charModule.SampleInput = _AA.Wrapper
+        _AA.Ready = true
+
+        UserInputService.WindowFocusReleased:Connect(function()
+            _AA.Focused = false
+            _aaReset()
+        end)
+        UserInputService.WindowFocused:Connect(function()
+            _AA.Focused = true
+        end)
+        LP.CharacterRemoving:Connect(function()
+            _aaReset()
+        end)
     end)
+    if not ok then
+        warn("[Anti-Aim] Failed to install: " .. tostring(err))
+        _aaRestoreAll()
+    end
 end)
 
-RunService.Heartbeat:Connect(function()
-    pcall(function()
-        if Toggles.NoFallDamage and Toggles.NoFallDamage.Value then
-            local character = LP.Character
-            if character then
-                local humanoid = character:FindFirstChildOfClass("Humanoid")
-                if humanoid then
-                    pcall(function()
-                        humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
-                        humanoid:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
-                    end)
+
+do
+    local RS_  = game:GetService("ReplicatedStorage")
+    local ok_, CC_ = pcall(require, RS_.Controllers.CharacterController)
+    if not ok_ then CC_ = nil end
+
+    local runtimeInst_ = nil
+    local ok2_, gc_ = pcall(getgc, true)
+    if ok2_ then
+        for _, v in ipairs(gc_) do
+            if type(v) == "table" and rawget(v, "_options") ~= nil then
+                local opts = rawget(v, "_options")
+                if type(opts) == "table" and opts.SampleInput ~= nil and opts.PresentLocal ~= nil then
+                    runtimeInst_ = v
+                    break
                 end
             end
         end
-    end)
-end)
+    end
 
--- =========================================================================
--- [ WORLD TAB SETUP ]
--- =========================================================================
+    local _running  = false
+    local _wasInAir = false
+    local _jumping  = false
+
+    local function _isOnGround()
+        if not runtimeInst_ then return true end
+        local ok3, state = pcall(function() return runtimeInst_:getPredictedState() end)
+        if not ok3 or state == nil then return true end
+        return state.OnGround == true
+    end
+
+    local function _pulse()
+        if _jumping or not CC_ then return end
+        _jumping = true
+        pcall(CC_.jump, false)
+        task.defer(function()
+            pcall(CC_.jump, true)
+            task.delay(0.05, function()
+                pcall(CC_.jump, false)
+                task.delay(0.05, function()
+                    _jumping = false
+                end)
+            end)
+        end)
+    end
+
+    local function _stopBhop()
+        _running  = false
+        _wasInAir = false
+        _jumping  = false
+        if CC_ then pcall(CC_.jump, false) end
+    end
+
+    RunService.Heartbeat:Connect(function()
+        if not Toggles.AutoBhop or not Toggles.AutoBhop.Value then
+            if _running then _stopBhop() end
+            return
+        end
+        local spaceHeld = UserInputService:IsKeyDown(Enum.KeyCode.Space)
+        if not spaceHeld then
+            if _running then _stopBhop() end
+            return
+        end
+        if not _running then
+            _running  = true
+            _wasInAir = false
+            _pulse()
+            return
+        end
+        local onGround = _isOnGround()
+        if _wasInAir and onGround then
+            _wasInAir = false
+            _pulse()
+        elseif not onGround then
+            _wasInAir = true
+        end
+    end)
+
+    LP.CharacterRemoving:Connect(function()
+        _stopBhop()
+    end)
+end
+
 
 local WorldBox = Tabs.World:AddLeftGroupbox("World", "globe")
 local WeaponVisualBox = Tabs.World:AddRightGroupbox("Weapon Visual", "activity")
 
--- =========================================================================
--- [ WEAPON VISUAL - TRACERS ]
--- =========================================================================
 
 WeaponVisualBox:AddToggle("BulletTracers", {
     Text = "Bullet Tracers",
@@ -357,9 +642,6 @@ WeaponVisualBox:AddToggle("BulletImpacts", {
     Title = "Impact Color",
 })
 
--- =========================================================================
--- [ GRENADE ESP - TRACERS ONLY (NO WARNING BOX) ]
--- =========================================================================
 
 local GrenadeVisualBox = Tabs.Visuals:AddRightGroupbox("Grenade ESP", "activity")
 
@@ -389,9 +671,6 @@ GrenadeVisualBox:AddToggle("SmokeZoneESP", {
 
 
 
--- =========================================================================
--- [ CUSTOM HANDS ]
--- =========================================================================
 
 local CustomHandsBox = Tabs.World:AddRightGroupbox("Custom Hands Postition", "crosshair")
 
@@ -420,9 +699,6 @@ RunService.RenderStepped:Connect(function()
     end)
 end)
 
--- =========================================================================
--- [ WEAPON CHAMS ]
--- =========================================================================
 
 local WeaponChamsBox = Tabs.World:AddRightGroupbox("Weapon Chams", "eye")
 
@@ -538,9 +814,6 @@ RunService.RenderStepped:Connect(function()
     end)
 end)
 
--- =========================================================================
--- [ COMBAT TAB - MEMESENSE MODE ]
--- =========================================================================
 
 local CubeCombatBox = Tabs.Combat:AddLeftGroupbox("Memesense mode", "crosshair")
 
@@ -624,9 +897,6 @@ MemesenseDepBox:AddLabel("Crosshair Color"):AddColorPicker("ShowTargetCrosshairC
 
 CubeCombatBox:AddToggle("ShowPenetration", { Text = "Show Penetration", Default = false })
 
--- =========================================================================
--- [ PENETRATION VISUALIZER ]
--- =========================================================================
 
 task.spawn(function()
     local PenText = Drawing.new("Text")
@@ -671,9 +941,6 @@ end)
 
 MemesenseDepBox:SetupDependencies({ {Toggles.MemesenseMainToggle, true} })
 
--- =========================================================================
--- [ HIT SOUND ]
--- =========================================================================
 
 local HitSoundBox = Tabs.World:AddLeftGroupbox("Hit Sound", "volume-2")
 
@@ -737,9 +1004,6 @@ local function PlayHitSound()
     end)
 end
 
--- =========================================================================
--- [ CUSTOM CAMERA ]
--- =========================================================================
 
 local CustomCameraBox = Tabs.World:AddRightGroupbox("Custom Camera", "video")
 
@@ -781,9 +1045,6 @@ CustomCameraBox:AddSlider("ThirdPersonDist", {
     end
 })
 
--- =========================================================================
--- [ CUSTOM SCOPE ]
--- =========================================================================
 
 local CustomScopeBox = Tabs.World:AddRightGroupbox("Custom Scope", "crosshair")
 
@@ -801,9 +1062,6 @@ CustomScopeBox:AddSlider("ScopeCrosshairThickness", { Text = "Crosshair Thicknes
 CustomScopeBox:AddSlider("ScopeCrosshairLengthLR", { Text = "Left & Right Length", Default = 150, Min = 0, Max = 1000, Rounding = 0, Suffix = "px" })
 CustomScopeBox:AddSlider("ScopeCrosshairLengthTB", { Text = "Top & Bottom Length", Default = 100, Min = 0, Max = 1000, Rounding = 0, Suffix = "px" })
 
--- =========================================================================
--- [ HITMARKER ]
--- =========================================================================
 
 local HitMarkerBox = Tabs.World:AddLeftGroupbox("HitMarker", "crosshair")
 
@@ -889,9 +1147,6 @@ task.spawn(function()
     end)
 end)
 
--- =========================================================================
--- [ SCOPE CROSSHAIR GUI ]
--- =========================================================================
 
 task.spawn(function()
     local CoreGui = game:GetService("CoreGui")
@@ -954,9 +1209,6 @@ task.spawn(function()
     end)
 end)
 
--- =========================================================================
--- [ REMOVE SCOPE ]
--- =========================================================================
 
 task.spawn(function()
     local CachedSniperScope = nil
@@ -986,9 +1238,6 @@ task.spawn(function()
     end)
 end)
 
--- =========================================================================
--- [ CUSTOM SCOPE FOV ]
--- =========================================================================
 
 task.spawn(function()
     RunService.RenderStepped:Connect(function()
@@ -1012,9 +1261,6 @@ task.spawn(function()
     end)
 end)
 
--- =========================================================================
--- [ METATABLE HOOK FOR THIRD PERSON ]
--- =========================================================================
 
 task.spawn(function()
     if getrawmetatable and setreadonly then
@@ -1059,9 +1305,6 @@ RunService.RenderStepped:Connect(function()
     end)
 end)
 
--- =========================================================================
--- [ SKYBOX SYSTEM ]
--- =========================================================================
 
 local skyboxtable = {
     ["Night"] = {
@@ -1183,9 +1426,6 @@ local function UpdateSkybox(name)
     sky.StarCount = 0
 end
 
--- =========================================================================
--- [ WEATHER SYSTEM ]
--- =========================================================================
 
 local WeatherPart = nil
 local GroundPart = nil
@@ -1245,21 +1485,19 @@ local function UpdateWeather(wType)
         SkyEmitter.LightEmission = 0.5
         SkyEmitter.Rotation = NumberRange.new(0, 0)
         SkyEmitter.RotSpeed = NumberRange.new(0, 0)
-    elseif wType == "Hell Fire" then
-        SkyEmitter.Texture = "rbxassetid://242205518"
+    elseif wType == "Stars" then
+        SkyEmitter.Texture = "rbxassetid://92419380111795"
         SkyEmitter.Rate = 400
-        SkyEmitter.Color = ColorSequence.new(Color3.fromRGB(255, 100, 0), Color3.fromRGB(150, 0, 0))
-        SkyEmitter.Size = NumberSequence.new(2, 4)
-        SkyEmitter.Speed = NumberRange.new(40, 60)
-        SkyEmitter.Lifetime = NumberRange.new(2, 3)
-        SkyEmitter.Acceleration = Vector3.new(0, -10, 0)
-        SkyEmitter.RotSpeed = NumberRange.new(50, 100)
+        SkyEmitter.Color = ColorSequence.new(Color3.fromRGB(200, 240, 255), Color3.fromRGB(255, 255, 255))
+        SkyEmitter.Size = NumberSequence.new(0.4, 0.8)
+        SkyEmitter.Speed = NumberRange.new(5, 10)
+        SkyEmitter.Lifetime = NumberRange.new(4, 6)
+        SkyEmitter.Acceleration = Vector3.new(0, -2, 0)
+        SkyEmitter.RotSpeed = NumberRange.new(10, 30)
+        SkyEmitter.LightEmission = 1 -- Добавили максимальное неоновое свечение
     end
 end
 
--- =========================================================================
--- [ LIGHTING SYSTEM ]
--- =========================================================================
 
 local DefaultLighting = {
     Ambient = Lighting.Ambient,
@@ -1311,7 +1549,7 @@ WorldBox:AddDropdown("SkyboxPreset", {
 
 WorldBox:AddDropdown("WeatherType", {
     Text = "Weather",
-    Values = {"None", "Rain", "Snow", "Hell Fire"},
+    Values = {"None", "Rain", "Snow", "Stars"},
     Default = "None",
     Callback = function(v) UpdateWeather(v) end
 })
@@ -1351,9 +1589,6 @@ RunService.RenderStepped:Connect(function()
     if WeatherPart then WeatherPart.CFrame = CamCF * CFrame.new(0, 30, 0) end
 end)
 
--- =========================================================================
--- [ SKIN CHANGER SYSTEM ]
--- =========================================================================
 
 local RS = ReplicatedStorage
 
@@ -1737,9 +1972,13 @@ task.spawn(function()
                 if not onScreen then return end
             end
 
-            -- wall check если включён
-            if Toggles.RagebotWallCheck and Toggles.RagebotWallCheck.Value then
-                if not isVisible(RageTarget) then return end
+                        -- Проверка перед выстрелом
+            if not isVisible(RageTarget) then
+                -- Если авто-валл ВКЛЮЧЕН и прострелить стену нельзя — не стреляем
+                if Toggles.RagebotWallCheck and Toggles.RagebotWallCheck.Value then
+                    if not canWallbangRaycast(RageTarget) then return end
+                end
+                -- Если авто-валл ВЫКЛЮЧЕН — бот стреляет сквозь стену в любом случае (старая логика)
             end
 
             local delay = Options.RageDelay and Options.RageDelay.Value or 0.02
@@ -1752,9 +1991,6 @@ task.spawn(function()
     end
 end)
 
--- =========================================================================
--- [ WEAPONS TAB ]
--- =========================================================================
 
 local WeaponModsBox = Tabs.Weapons:AddLeftGroupbox("Weapon Mods", "wrench")
 local GernadesBox = Tabs.Weapons:AddRightGroupbox("Gernades", "bomb")
@@ -1796,9 +2032,6 @@ WeaponModsBox:AddToggle("NoSpread", {
     DisabledTooltip = "This feature is not available on your executor.",
 })
 
--- =========================================================================
--- [ COMBAT TAB - BLATANT + RAGE ]
--- =========================================================================
 
 local CombatBlatantBox = Tabs.Combat:AddRightGroupbox("Blatant", "zap")
 local RageBlatantBox = Tabs.Combat:AddRightGroupbox("Rage", "flame")
@@ -1854,9 +2087,17 @@ RageDependencyBox:AddDropdown("RageHitPart", {
 
 RageDependencyBox:AddToggle("RagebotVisibleCheck", { Text = "Enable Visible Check", Default = true })
 RageDependencyBox:AddToggle("RagebotTeamCheck", { Text = "Enable Team Check", Default = true })
-RageDependencyBox:AddToggle("RagebotWallCheck", { Text = "Enable Wall Check", Default = false })
 RageDependencyBox:SetupDependencies({ {Toggles.Ragebot, true} })
--- ── PRIORITY TARGET ───────────────────────────────────────────────────────
+RageDependencyBox:AddToggle("RagebotWallCheck", { Text = "Wall Check", Default = false })
+RageDependencyBox:AddToggle("RagebotAutoWall", { Text = "Auto Wall", Default = false })
+RageDependencyBox:AddSlider("RagebotMaxPen", {
+    Text = "Auto Wall Penetration",
+    Default = 7,
+    Min = 0.1,
+    Max = 100,
+    Rounding = 1,
+    Suffix = "%"
+})
 RageDependencyBox:AddDivider()
 
 local priorityTargetName = nil
@@ -1891,9 +2132,6 @@ RageDependencyBox:AddButton("Refresh List", function()
     priorityTargetName = nil
 end)
 
--- =========================================================================
--- [ VISUALS TAB - ESP SYSTEM ] v5.7 (Attributes Health + HealthBar Gradient)
--- =========================================================================
 
 local Workspace = game:GetService("Workspace")
 local Players = game:GetService("Players")
@@ -1952,9 +2190,6 @@ VisualsESPBox:AddLabel("Skeleton Color "):AddColorPicker("ESPSkeletonColorB", { 
 VisualsESPBox:AddToggle("ESPCircularTarget", { Text = "Circular Target", Default = false })
 VisualsESPBox:AddLabel("Circular Target Color"):AddColorPicker("ESPCircularTargetColor", { Default = Color3.fromRGB(255,200,0), Title = "Circular Target Color" })
 
--- =========================================================================
--- [ VEST DETAILS TEAM CHECK LOGIC ]
--- =========================================================================
 
 local function hasVestDetails(character)
     if not character then return false end
@@ -2085,7 +2320,8 @@ local function project_fixed_box(x0,y0,z0,x1,y1,z1)
     if not vis and sp.Z <= 0 then return nil,nil,false end
     local depth=sp.Z
     if depth<=0 then depth = 0.1 end
-    local scale=BASE_DIST/depth
+    local fovScale = math.tan(math.rad(70) * 0.5) / math.tan(math.rad(Camera.FieldOfView) * 0.5)
+    local scale = BASE_DIST / depth * fovScale
     local w=BASE_W*scale
     local h=BASE_H*scale
     local sx,sy=sp.X,sp.Y
@@ -2127,9 +2363,6 @@ local function ensure_character_parts(instance,data)
     data.partlist=list; return list
 end
 
--- =========================================================================
--- [ FILL GRADIENT ] 
--- =========================================================================
 
 local MAX_FILL_LINES = 400 
 
@@ -2205,9 +2438,6 @@ local function hideBox(box)
     for _,l in ipairs(box.box_3d_lines)    do l.Visible=false end
 end
 
--- =========================================================================
--- [ DRAWING FACTORIES ]
--- =========================================================================
 
 function espfunctions.add_box(instance)
     if not instance or (espinstances[instance] and espinstances[instance].box) then return end
@@ -2224,7 +2454,6 @@ function espfunctions.add_box(instance)
     espinstances[instance].box=box
 end
 
--- Создаем пачку линий для градиента хилтбара (12 сегментов для плавной заливки)
 local MAX_HP_SEGMENTS = 12
 
 function espfunctions.add_healthbar(instance)
@@ -2404,9 +2633,6 @@ local function get_cached_screen_pos(cache,part)
     local sp=Vector2.new(pos.X,pos.Y); cache[part]={sp,vis}; return sp,vis
 end
 
--- =========================================================================
--- [ RENDER LOOP ]
--- =========================================================================
 
 RunService.RenderStepped:Connect(function(dt)
     if boxCfg.fillRotation then
@@ -2777,9 +3003,6 @@ end)
 
 for k,v in next,espfunctions do esplib[k]=v end
 
--- =========================================================================
--- [ SETTINGS SYNC ]
--- =========================================================================
 
 local function updateESPSettings()
     local bt=Options.ESPBoxType.Value
@@ -2814,9 +3037,6 @@ local function updateESPSettings()
     esplib.circulartarget.color   = Options.ESPCircularTargetColor.Value
 end
 
--- =========================================================================
--- [ DYNAMIC CHARACTERS FOLDER SCANNER ]
--- =========================================================================
 
 local espCharacters={}
 
@@ -2925,9 +3145,6 @@ Players.PlayerRemoving:Connect(function(p)
     end
 end)
 
--- =========================================================================
--- [ FOV CIRCLES ]
--- =========================================================================
 
 local SilentFovCircle = Drawing.new("Circle")
 SilentFovCircle.NumSides = 128
@@ -2960,9 +3177,6 @@ task.spawn(function()
     end
 end)
 
--- =========================================================================
--- [ TARGET SYSTEM ]
--- =========================================================================
 
 local SilentTarget = nil
 local AimbotTarget = nil
@@ -2995,6 +3209,31 @@ local function isVisible(target)
         return false
     end
     return true
+end
+
+local function canWallbangRaycast(targetPart)
+    local origin    = Camera.CFrame.Position
+    local direction = (targetPart.Position - origin)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {LP.Character, Camera}
+    local hit = Workspace:Raycast(origin, direction, params)
+    if not hit then return true end
+    if hit.Instance:IsDescendantOf(targetPart.Parent) then return true end
+        -- Auto Wall выключен — не стреляем сквозь стену
+    if not (Toggles.RagebotAutoWall and Toggles.RagebotAutoWall.Value) then
+        return false
+    end
+    -- Auto Wall включен — проверяем материал
+    local maxPen = Options.RagebotMaxPen and Options.RagebotMaxPen.Value or 7
+    local stats = GetPenetrationStats(
+        origin,
+        direction.Unit,
+        maxPen,
+        {LP.Character, Camera},
+        targetPart.Parent
+    )
+    return stats.Success
 end
 
 local function getMemesenseActive()
@@ -3131,8 +3370,15 @@ local function FindAllTargets()
                 if Toggles.RagebotVisibleCheck and Toggles.RagebotVisibleCheck.Value and not rOnScreen then
                     alive = false
                 end
-                if alive and Toggles.RagebotWallCheck and Toggles.RagebotWallCheck.Value then
-                    if not isVisible(rPart) then alive = false end
+                
+                                if alive then
+                    if not isVisible(rPart) then
+                        -- Если авто-валл ВКЛЮЧЕН, проверяем можно ли прострелить
+                        if Toggles.RagebotWallCheck and Toggles.RagebotWallCheck.Value then
+                            if not canWallbangRaycast(rPart) then alive = false end
+                        end
+                        -- Если авто-валл ВЫКЛЮЧЕН, бот просто игнорирует стены и стреляет (как и было раньше)
+                    end
                 end
                 if alive then
                     local rd = (camera.CFrame.Position - rPart.Position).Magnitude
@@ -3181,9 +3427,6 @@ local function FindAllTargets()
     CubeSmartTarget = cClose
 end
 
--- =========================================================================
--- [ SHOW TARGET SYSTEM ]
--- =========================================================================
 
 local ShowTargetHitMarkerLines = {}
 for i = 1, 4 do
@@ -3211,25 +3454,25 @@ RunService.RenderStepped:Connect(function()
         local chosenPartName = Options.CubeHitPart and Options.CubeHitPart.Value or "Head"
 
         if showTargetEnabled then
-            for _, v in ipairs(Players:GetPlayers()) do
-                if v ~= LP then
-                    local char = v.Character
-                    if char then
-                        local hum = char:FindFirstChildOfClass("Humanoid")
-                        local isDead = char:GetAttribute("Dead") or char:GetAttribute("Invincible") or (hum and hum.Health <= 0)
-                        if not isDead then
-                            local vTeam = get_player_team(v)
-                            if myTeam ~= vTeam then
-                                local pPart = char:FindFirstChild(chosenPartName) or char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
-                                if pPart then
-                                    local dist = (cam.CFrame.Position - pPart.Position).Magnitude
-                                    if dist < minAbsoluteDist then
-                                        minAbsoluteDist = dist
-                                        absoluteClosestPart = pPart
-                                    end
-                                end
-                            end
-                        end
+            local charsFolder = Workspace:FindFirstChild("Characters")
+            if charsFolder then
+                for _, char in ipairs(charsFolder:GetDescendants()) do
+                    if not char:IsA("Model") then continue end
+                    if char == LP.Character then continue end
+                    local myHasVest = hasVestDetails(LP.Character)
+                    local targetHasVest = hasVestDetails(char)
+                    if myHasVest == targetHasVest then continue end
+                    local isDead = char:GetAttribute("Dead") or char:GetAttribute("Invincible")
+                    local hp = char:GetAttribute("Health")
+                    if isDead or (hp and hp <= 0) then continue end
+                    local pPart = char:FindFirstChild(chosenPartName)
+                               or char:FindFirstChild("Head")
+                               or char:FindFirstChild("HumanoidRootPart")
+                    if not pPart then continue end
+                    local dist = (cam.CFrame.Position - pPart.Position).Magnitude
+                    if dist < minAbsoluteDist then
+                        minAbsoluteDist = dist
+                        absoluteClosestPart = pPart
                     end
                 end
             end
@@ -3245,11 +3488,13 @@ RunService.RenderStepped:Connect(function()
 
             if targetMode == "Crosshair" then
                 local crossCol = Options.ShowTargetCrosshairColor and Options.ShowTargetCrosshairColor.Value or Color3.fromRGB(0, 255, 255)
-                local pulseFactor = 1 + 0.3 * math.sin(currentTick * math.pi * 2)
-                local baseSize = 16 * pulseFactor
-                local gap = 5 * pulseFactor
+                
+                local pulseFactor = 1 + 0.15 * math.sin(currentTick * math.pi * 2)
+                local baseSize = 12 * pulseFactor
+                local gap = 4 * pulseFactor
                 local spinAngle = math.rad((currentTick * 180) % 360)
                 local baseAngles = {0, math.pi/2, math.pi, (3*math.pi)/2}
+                
                 for j = 1, 4 do
                     local line = ShowTargetHitMarkerLines[j]
                     line.Color = crossCol
@@ -3284,9 +3529,7 @@ RunService.RenderStepped:Connect(function()
     end)
 end)
 
--- =========================================================================
--- [ MAIN RENDER LOOP ]
--- =========================================================================
+
 
 RunService.RenderStepped:Connect(function()
     frameCounter = frameCounter + 1
@@ -3320,9 +3563,6 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
--- =========================================================================
--- [ CUBE CHECKER - RAINBOW MODE ]
--- =========================================================================
 
 local BulletImpactV1Part = Instance.new("Part")
 BulletImpactV1Part.Name = "CubeChecker_Physical"
@@ -3388,9 +3628,6 @@ RunService.RenderStepped:Connect(function()
     end)
 end)
 
--- =========================================================================
--- [ GC HOOKS ]
--- =========================================================================
 
 local original = {}
 local firerateobjs = {}
@@ -3493,9 +3730,6 @@ task.spawn(function()
     end
 end)
 
--- =========================================================================
--- [ TRACER SYSTEM ]
--- =========================================================================
 
 local function createTracerBean(startPos, endPos)
     if not Toggles.BulletTracers or not Toggles.BulletTracers.Value then return end
@@ -3571,9 +3805,6 @@ local function createBulletImpact(hitPos)
     end)
 end
 
--- =========================================================================
--- [ RAGEBOT LOOP ]
--- =========================================================================
 
 task.spawn(function()
     while true do
@@ -3584,9 +3815,6 @@ task.spawn(function()
     end
 end)
 
--- =========================================================================
--- [ TRIGGERBOT LOOP ]
--- =========================================================================
 
 task.spawn(function()
     local trigRayParams = RaycastParams.new()
@@ -3645,9 +3873,6 @@ task.spawn(function()
     end
 end)
 
--- =========================================================================
--- [ CUBE TRIGGERBOT LOOP ]
--- =========================================================================
 
 task.spawn(function()
     local cubeTrigRayParams = RaycastParams.new()
@@ -3707,9 +3932,6 @@ task.spawn(function()
     end
 end)
 
--- =========================================================================
--- [ SHOOT HOOK ]
--- =========================================================================
 local oldshoot
 pcall(function()
     if not SendFunc then return end
@@ -3779,9 +4001,6 @@ pcall(function()
         return oldshoot(unpack(args))
     end)
 end)
--- =========================================================================
--- [ FIRERATE LOOP ]
--- =========================================================================
 
 task.spawn(function()
     while task.wait(0.05) do
@@ -3807,9 +4026,6 @@ task.spawn(function()
     end
 end)
 
--- =========================================================================
--- [ WORLD COLOR / NIGHT MODE ]
--- =========================================================================
 
 local WorldSettings = {
     WorldColorEnabled = false,
@@ -3909,9 +4125,6 @@ NightModeBox:AddToggle("SkyColorToggle", {
     Callback = function(c) WorldSettings.SkyColor = c end
 })
 
--- =========================================================================
--- [ ATMOSPHERE ]
--- =========================================================================
 
 local WorldBoxAtmosphere = Tabs.World:AddLeftGroupbox("Atmosphere", "globe")
 
@@ -3959,12 +4172,6 @@ task.spawn(function()
         end)
     end
 end)
--- ╔══════════════════════════════════════════════════════╗
--- ║         GrenadeZoneESP  –  Circle Edition v4        ║
--- ║  Cylinder outline, terrain-hugging, smooth fade     ║
--- ║  Color synced to UI ColorPicker in realtime         ║
--- ║  + Grenade Icon + Timer Ring                        ║
--- ╚══════════════════════════════════════════════════════╝
 
 if _G.BS_CircleZoneLoaded then
     warn("[ZoneESP] Already running, skipping re-inject.")
@@ -3986,9 +4193,6 @@ cfgDefault("ColoredSmoke",   false)
 cfgDefault("NoSmoke",        false)
 cfgDefault("SmokeColor",     Color3.fromRGB(255, 0, 0))
 
--- ═══════════════════════════════════════════════════════
---  ★  НАСТРОЙКИ  ★
--- ═══════════════════════════════════════════════════════
 
 local SETTINGS = {
     Smoke = {
@@ -4008,7 +4212,7 @@ local SETTINGS = {
 local FADE_IN_TIME    = 0.4
 local FADE_OUT_TIME   = 0.6
 local RECALC_INTERVAL = 0.05
-local RAYCAST_DOWN    = 14
+local RAYCAST_DOWN    = 30
 
 local function GetMolotovColor()
     if Options and Options.GrenadeZoneColor then
@@ -4063,12 +4267,23 @@ end
 
 local function GetGroundY(x, baseY, z, excludeList)
     RayParams.FilterDescendantsInstances = excludeList or {}
-    local result = workspace:Raycast(
-        Vector3.new(x, baseY + 5, z),
-        Vector3.new(0, -RAYCAST_DOWN, 0),
-        RayParams
-    )
-    return result and result.Position.Y or baseY
+    local origin = Vector3.new(x, baseY + 15, z)
+    local dir    = Vector3.new(0, -RAYCAST_DOWN, 0)
+    local result = workspace:Raycast(origin, dir, RayParams)
+    if result then
+        local inst = result.Instance
+        if inst.Transparency >= 0.5
+        or inst.Material == Enum.Material.Neon
+        or inst.Name:lower():find("voxel")
+        or inst.Name:lower():find("fire")
+        or inst.Name:lower():find("smoke") then
+            local result2 = workspace:Raycast(
+                Vector3.new(x, result.Position.Y - 0.1, z), dir, RayParams)
+            return result2 and result2.Position.Y or baseY
+        end
+        return result.Position.Y
+    end
+    return baseY
 end
 
 local function MakeCylinder(col, thickness)
@@ -4210,9 +4425,6 @@ local function CreateZoneRing(parent, cfg, isMolotov)
 
     record.updateConn = updateConn
 end
--- =========================================================================
--- [ GRENADE ZONE SCANNER - ДОБАВИТЬ ПОСЛЕ CreateZoneRing ]
--- =========================================================================
 
 local function IsToggleOn(name)
     if Toggles and Toggles[name] then return Toggles[name].Value end
@@ -4242,7 +4454,7 @@ local function TryHandleObject(obj)
         name:find("gaszone")
     )
 
-    if isMolotov and IsToggleOn("MolotovZoneESP") then
+    if isMolotov and IsToggleOn("MolotovZoneESP") and not obj:IsDescendantOf(workspace.Camera) then
         ScannedObjects[obj] = true
         CreateZoneRing(obj, SETTINGS.Molotov, true)
         -- чистим когда объект удалён
@@ -4279,7 +4491,6 @@ local function ScanFolder(folder)
     end)
 end
 
--- Сканируем Workspace и все папки где могут быть зоны
 task.spawn(function()
     task.wait(1)
 
@@ -4327,8 +4538,6 @@ end)
 local function VisualizeShrapnel(pos)
     if not _G.Config.GrenadeTracers then return end
     -- =========================================================================
--- [ GRENADE FLIGHT TRACER - TRAIL ЗА ЛЕТЯЩЕЙ ГРАНАТОЙ ]
--- =========================================================================
 
 local GrenadeFlightTracers = {}
 
@@ -4401,9 +4610,6 @@ local function StartGrenadeFlightTracer(part)
     end)
 end
 
--- =========================================================================
--- [ ДЕТЕКТОР ЛЕТЯЩИХ ГРАНАТ ]
--- =========================================================================
 
 local TrackedGrenades = {}
 
@@ -4544,9 +4750,6 @@ end)
     end)
 end
 
--- =========================================================================
--- [ CHAMS V3 — VestDetails TeamCheck + Visible/Unvisible Highlight ]
--- =========================================================================
 
 task.spawn(function()
     repeat task.wait() until Tabs and Tabs.Visuals
@@ -4795,7 +4998,6 @@ task.spawn(function()
         end
     end)
 end)
--- Помещаем всё в task.spawn, чтобы не создавать локальных переменных в корне скрипта
 task.spawn(function()
     local MiscWeaponBox = Tabs.Weapons:AddRightGroupbox("Weapon", "crosshair")
 
@@ -4905,9 +5107,6 @@ task.spawn(function()
         end
     end)
 end)
--- =========================================================================
--- [ SETTINGS FINALIZATION ]
--- =========================================================================
 
 SettingsGroup:AddButton("Unload Menu", function()
     Library:Unload()
@@ -4927,7 +5126,3 @@ SaveManager:BuildConfigSection(Tabs.Settings)
 ThemeManager:ApplyToTab(Tabs.Settings)
 
 SaveManager:LoadAutoloadConfig()
-
--- =========================================================================
--- [ END OF MEMESENSE | FULL BUILD ]
--- =========================================================================
